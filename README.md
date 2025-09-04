@@ -1,9 +1,9 @@
 # Gitwatch 🚀  
-[![GitHub stars](https://img.shields.io/github/stars/md-mojahed/gitwatch?style=social)](https://github.com/md-mojahed/gitwatch/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/md-mojahed/gitwatch?style=social)](https://github.com/md-mojahed/gitwatch/network/members)
-[![GitHub watchers](https://img.shields.io/github/watchers/md-mojahed/gitwatch?style=social)](https://github.com/md-mojahed/gitwatch/watchers)
-[![GitHub issues](https://img.shields.io/github/issues/md-mojahed/gitwatch)](https://github.com/md-mojahed/gitwatch/issues)
-[![GitHub license](https://img.shields.io/github/license/md-mojahed/gitwatch)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/md-mojahed/Realtime-Git-Conflict-Watcher?style=social)](https://github.com/md-mojahed/Realtime-Git-Conflict-Watcher/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/md-mojahed/Realtime-Git-Conflict-Watcher?style=social)](https://github.com/md-mojahed/Realtime-Git-Conflict-Watcher/network/members)
+[![GitHub watchers](https://img.shields.io/github/watchers/md-mojahed/Realtime-Git-Conflict-Watcher?style=social)](https://github.com/md-mojahed/Realtime-Git-Conflict-Watcher/watchers)
+[![GitHub issues](https://img.shields.io/github/issues/md-mojahed/Realtime-Git-Conflict-Watcher)](https://github.com/md-mojahed/Realtime-Git-Conflict-Watcher/issues)
+[![GitHub license](https://img.shields.io/github/license/md-mojahed/Realtime-Git-Conflict-Watcher)](LICENSE)
 
 > **Gitwatch** is a lightweight real-time Git repository monitor.  
 > It helps teams detect **file conflicts instantly** when multiple contributors are working on the same project.  
