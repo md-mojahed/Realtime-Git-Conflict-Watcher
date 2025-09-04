@@ -24,5 +24,5 @@
 
 ### 1. Clone the repository
 ```bash
-git clone https://github.com/md-mojahed/gitwatch.git
+git clone https://github.com/md-mojahed/Realtime-Git-Conflict-Watcher.git
 cd gitwatch
