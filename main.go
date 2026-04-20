@@ -12,14 +12,14 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
 
 const (
-	gitwatchDir   = ".gitwatch"
-	trackFile     = "track.json"
-	indexFile     = "index.html"
-	serverPort    = "8313"
-	checkInterval = 10 * time.Second
+	gitwatchDir = ".gitwatch"
+	trackFile   = "track.json"
+	indexFile    = "index.html"
 )
 
 type TrackData struct {
@@ -34,6 +34,7 @@ var (
 	project = flag.String("project", "", "Project name (room concept).")
 	user    = flag.String("user", "", "Display name of connected contributor.")
 	key     = flag.String("key", "", "Shared secret key (like password).")
+	port    = flag.String("port", "8313", "HTTP server port.")
 )
 
 func main() {
@@ -49,7 +50,10 @@ func main() {
 
 	setupGitwatchDir()
 
-	go watchGitStatus()
+	// Initial git status capture
+	updateTrackFile()
+
+	go watchFiles()
 
 	startServer()
 }
@@ -74,7 +78,6 @@ func setupGitwatchDir() {
 	}
 
 	indexPath := filepath.Join(gitwatchPath, indexFile)
-
 	if err := os.WriteFile(indexPath, []byte(defaultIndexHTML), 0644); err != nil {
 		log.Fatalf("Failed to write index.html: %v", err)
 	}
@@ -98,45 +101,112 @@ func setupGitwatchDir() {
 	}
 }
 
-func watchGitStatus() {
-	ticker := time.NewTicker(checkInterval)
-	defer ticker.Stop()
-
-	for range ticker.C {
-		status, err := getGitStatus()
-		if err != nil {
-			log.Printf("Error getting git status: %v", err)
-			continue
-		}
-
-		homeDir, _ := os.UserHomeDir()
-		trackPath := filepath.Join(homeDir, gitwatchDir, trackFile)
-
-		var oldStatus TrackData
-		file, err := os.ReadFile(trackPath)
-		if err == nil {
-			json.Unmarshal(file, &oldStatus)
-		}
-
-		if !isStatusChanged(status, oldStatus) {
-			continue
-		}
-
-		status.Timestamp = time.Now().Format(time.RFC3339)
-		status.User = *user
-
-		newContent, err := json.MarshalIndent(status, "", "  ")
-		if err != nil {
-			log.Printf("Error marshalling new status: %v", err)
-			continue
-		}
-
-		if err := os.WriteFile(trackPath, newContent, 0644); err != nil {
-			log.Printf("Error writing to track.json: %v", err)
-		}
-
-		log.Println("Git status updated and written to track.json")
+func watchFiles() {
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		log.Fatalf("Failed to create file watcher: %v", err)
 	}
+	defer watcher.Close()
+
+	// Walk and watch all directories recursively
+	cwd, _ := os.Getwd()
+	err = filepath.Walk(cwd, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		if info.IsDir() {
+			name := info.Name()
+			// Skip hidden dirs and common non-essential dirs
+			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
+				return filepath.SkipDir
+			}
+			return watcher.Add(path)
+		}
+		return nil
+	})
+	if err != nil {
+		log.Fatalf("Failed to walk directories: %v", err)
+	}
+
+	log.Println("Watching for file changes...")
+
+	// Debounce: wait a bit after last event before running git status
+	var debounceTimer *time.Timer
+
+	for {
+		select {
+		case event, ok := <-watcher.Events:
+			if !ok {
+				return
+			}
+
+			// Skip .git directory changes
+			if strings.Contains(event.Name, string(os.PathSeparator)+".git"+string(os.PathSeparator)) || strings.HasSuffix(event.Name, string(os.PathSeparator)+".git") {
+				continue
+			}
+
+			// If a new directory is created, watch it too
+			if event.Has(fsnotify.Create) {
+				if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
+					name := info.Name()
+					if !strings.HasPrefix(name, ".") && name != "node_modules" && name != "vendor" {
+						watcher.Add(event.Name)
+					}
+				}
+			}
+
+			// Debounce: reset timer on each event, fire 500ms after last event
+			if debounceTimer != nil {
+				debounceTimer.Stop()
+			}
+			debounceTimer = time.AfterFunc(500*time.Millisecond, func() {
+				updateTrackFile()
+			})
+
+		case err, ok := <-watcher.Errors:
+			if !ok {
+				return
+			}
+			log.Printf("Watcher error: %v", err)
+		}
+	}
+}
+
+func updateTrackFile() {
+	status, err := getGitStatus()
+	if err != nil {
+		log.Printf("Error getting git status: %v", err)
+		return
+	}
+
+	homeDir, _ := os.UserHomeDir()
+	trackPath := filepath.Join(homeDir, gitwatchDir, trackFile)
+
+	var oldStatus TrackData
+	file, err := os.ReadFile(trackPath)
+	if err == nil {
+		json.Unmarshal(file, &oldStatus)
+	}
+
+	if !isStatusChanged(status, oldStatus) {
+		return
+	}
+
+	status.Timestamp = time.Now().Format(time.RFC3339)
+	status.User = *user
+
+	newContent, err := json.MarshalIndent(status, "", "  ")
+	if err != nil {
+		log.Printf("Error marshalling new status: %v", err)
+		return
+	}
+
+	if err := os.WriteFile(trackPath, newContent, 0644); err != nil {
+		log.Printf("Error writing to track.json: %v", err)
+		return
+	}
+
+	log.Println("Git status updated and written to track.json")
 }
 
 func getGitStatus() (TrackData, error) {
@@ -164,7 +234,6 @@ func getGitStatus() (TrackData, error) {
 			case strings.HasPrefix(status, "A"):
 				created = append(created, file)
 			case strings.HasPrefix(status, "R"):
-				// Renamed files show up as "R filename"
 				parts := strings.Split(line, "->")
 				if len(parts) > 1 {
 					modified = append(modified, strings.TrimSpace(parts[1]))
@@ -183,7 +252,6 @@ func isStatusChanged(newStatus, oldStatus TrackData) bool {
 		return true
 	}
 
-	// Check if any files are different
 	oldCreated := make(map[string]bool)
 	for _, file := range oldStatus.Created {
 		oldCreated[file] = true
@@ -224,18 +292,17 @@ func startServer() {
 	}
 	gitwatchPath := filepath.Join(homeDir, gitwatchDir)
 
-	// Serve static files from the gitwatch directory
 	http.Handle("/", http.FileServer(http.Dir(gitwatchPath)))
 
-	// Add a specific handler for track.json to handle CORS if needed
 	http.HandleFunc("/track.json", func(w http.ResponseWriter, r *http.Request) {
 		trackPath := filepath.Join(gitwatchPath, trackFile)
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 		http.ServeFile(w, r, trackPath)
 	})
 
-	url := fmt.Sprintf("http://localhost:%s/%s?project=%s&key=%s&user=%s", serverPort, indexFile, *project, *key, *user)
+	url := fmt.Sprintf("http://localhost:%s/%s?project=%s&key=%s&user=%s", *port, indexFile, *project, *key, *user)
 	log.Printf("Visit %s to see realtime conflicts!", url)
-	log.Fatal(http.ListenAndServe(":"+serverPort, nil))
+	log.Fatal(http.ListenAndServe(":"+*port, nil))
 }
 
 const defaultIndexHTML = `<!DOCTYPE html>
@@ -518,20 +585,19 @@ const defaultIndexHTML = `<!DOCTYPE html>
                             .listenForWhisper("update", (e) => {
                                 if (e.project === this.project && e.key === this.key) {
                                     this.updateFiles(e.data);
-                                    // Update last updated time
                                     document.querySelector('.last-updated').textContent = 
                                         'Last updated: ' + new Date().toLocaleTimeString();
                                 }
                             });
 
                         this.fetchTrack();
-                        setInterval(() => this.fetchTrack(), 10000); // Fetch every 10 seconds
+                        setInterval(() => this.fetchTrack(), 10000);
                     }, 4000);
                 },
 
                 async fetchTrack() {
                     try {
-                        const response = await fetch('/track.json');
+                        const response = await fetch('/track.json?t=' + Date.now());
                         const data = await response.json();
 
                         this.updateFiles(data);
@@ -542,7 +608,6 @@ const defaultIndexHTML = `<!DOCTYPE html>
 								data: data
 							});
 							
-						// Update last updated time
 						document.querySelector('.last-updated').textContent = 'Last updated: ' + new Date().toLocaleTimeString();
                     } catch (e) {
                         console.error("Failed to fetch track.json", e);
@@ -577,8 +642,10 @@ const defaultIndexHTML = `<!DOCTYPE html>
                         });
                     }
 
+                    // Only keep files touched by 2+ different users
                     for (const file in fileMap) {
-                        if(fileMap[file].length < 2) {
+                        const uniqueUsers = new Set(fileMap[file].map(a => a.split(':')[0]));
+                        if(uniqueUsers.size < 2) {
                             delete fileMap[file];
                         }
                     }
